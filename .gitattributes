@@ -1,0 +1,2 @@
+# Keep the Linux/macOS launcher LF even in Windows checkouts; CRLF breaks its #!/bin/bash line.
+*.sh text eol=lf
