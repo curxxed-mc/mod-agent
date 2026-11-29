@@ -104,7 +104,8 @@ public final class BadlionLauncherSetup {
         List<Path> found = new ArrayList<>();
         for (Path root : roots) {
             if (!Files.isDirectory(root)) continue;
-            try (DirectoryStream<Path> entries = Files.newDirectoryStream(root, "jre*")) {
+            // Badlion names its runtimes jre1.8.0_202 on Windows/Linux and zulu-8u442b06.jre on macOS.
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(root, "{jre*,*.jre}")) {
                 for (Path jre : entries) {
                     for (Path bin : new Path[]{jre.resolve("bin"), jre.resolve("Contents/Home/bin")}) {
                         if (Files.isRegularFile(bin.resolve(java))) found.add(bin);
@@ -207,7 +208,9 @@ public final class BadlionLauncherSetup {
         if (windows()) compileWindowsLaunchers(runtime, bin);
         else {
             Path script = bin.resolve("java");
-            write(script, resource("/launcher/java.sh"));
+            // A Windows checkout can turn the script into CRLF, which breaks the #!/bin/bash line.
+            String text = new String(resource("/launcher/java.sh"), StandardCharsets.UTF_8).replace("\r\n", "\n");
+            write(script, text.getBytes(StandardCharsets.UTF_8));
             restrict(script, "rwx------");
         }
         Path confFile = bin.resolve("java.conf");
