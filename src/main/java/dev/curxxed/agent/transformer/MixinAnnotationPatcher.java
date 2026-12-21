@@ -61,14 +61,14 @@ public class MixinAnnotationPatcher implements ClassFileTransformer {
     private static final int MAX_PRIORITY = 100;
 
     private final Set<String> modClassNames;
-    private final MappingRegistry mappings;
+    private final Supplier<MappingRegistry> mappingsSupplier;
     private final Supplier<Environment> environmentSupplier;
 
     public MixinAnnotationPatcher(Set<String> modClassNames,
-                                  MappingRegistry mappings,
+                                  Supplier<MappingRegistry> mappings,
                                   Supplier<Environment> environmentSupplier) {
         this.modClassNames = modClassNames;
-        this.mappings = mappings;
+        this.mappingsSupplier = mappings;
         this.environmentSupplier = environmentSupplier;
     }
 
@@ -77,7 +77,7 @@ public class MixinAnnotationPatcher implements ClassFileTransformer {
                             ProtectionDomain domain, byte[] classfileBuffer) {
         if (className == null || !modClassNames.contains(className)) return null;
 
-        byte[] patched = apply(classfileBuffer, mappings, environmentSupplier.get());
+        byte[] patched = apply(classfileBuffer, mappingsSupplier.get(), environmentSupplier.get());
         if (patched == classfileBuffer) return null;
 
         AgentLog.log("Patched mixin annotations in: " + className);

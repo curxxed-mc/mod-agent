@@ -5,6 +5,7 @@ import dev.curxxed.agent.badlion.BadlionTickProbe;
 import dev.curxxed.agent.AgentLog;
 import dev.curxxed.agent.enums.Environment;
 import dev.curxxed.agent.mappings.MappingRegistry;
+import java.util.function.Supplier;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -19,12 +20,12 @@ public class MinecraftBootstrapTransformer implements ClassFileTransformer {
 
     private static final String MCP_MINECRAFT = "net/minecraft/client/Minecraft";
 
-    private final MappingRegistry mappings;
+    private final Supplier<MappingRegistry> mappingsSupplier;
     private final AtomicReference<Environment> runtimeEnvironment;
 
-    public MinecraftBootstrapTransformer(MappingRegistry mappings,
+    public MinecraftBootstrapTransformer(Supplier<MappingRegistry> mappings,
                                          AtomicReference<Environment> runtimeEnvironment) {
-        this.mappings = mappings;
+        this.mappingsSupplier = mappings;
         this.runtimeEnvironment = runtimeEnvironment;
     }
 
@@ -37,6 +38,7 @@ public class MinecraftBootstrapTransformer implements ClassFileTransformer {
 
         Environment environment = Environment.detectFromMinecraftClass(className, classfileBuffer);
         runtimeEnvironment.set(environment);
+        MappingRegistry mappings = mappingsSupplier.get();
 
         String targetClass = mappings.mapClass(MCP_MINECRAFT, environment.namespace());
         String targetMethod = mappings.mapMethodName(

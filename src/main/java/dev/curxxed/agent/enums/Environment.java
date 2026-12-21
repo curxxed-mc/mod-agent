@@ -6,7 +6,6 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
-import java.io.InputStream;
 
 public enum Environment {
 
@@ -71,16 +70,18 @@ public enum Environment {
         return null;
     }
 
+    /// Only asks whether the entry exists. Opening it would make the JDK verify the signature of
+    /// its whole jar, and the vanilla client jar is signed (~1.6 s during premain on Java 8).
     private static boolean hasResource(ClassLoader loader, String name) {
         try {
-            final InputStream stream = loader != null
-                    ? loader.getResourceAsStream(name)
-                    : ClassLoader.getSystemResourceAsStream(name);
-            if (stream == null) return false;
-            stream.close();
-            return true;
+            return (loader != null ? loader.getResource(name) : ClassLoader.getSystemResource(name)) != null;
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    /// Whether this is a Lunar Client launch.
+    public static boolean isLunarLaunch() {
+        return hasResource(Thread.currentThread().getContextClassLoader(), "com/moonsworth/lunar/genesis/Genesis.class");
     }
 }

@@ -8,6 +8,7 @@ import dev.curxxed.agent.mappings.MappingRegistry;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /** Client-thread startup fallback for Badlion's native-modified startup path. */
 public final class BadlionBootstrapFallback {
@@ -27,7 +28,7 @@ public final class BadlionBootstrapFallback {
         return present;
     }
 
-    public static void start(Instrumentation instrumentation, MappingRegistry mappings,
+    public static void start(Instrumentation instrumentation, Supplier<MappingRegistry> mappingsSupplier,
                              AtomicReference<Environment> environment) {
         if (!isBadlionLaunch(System.getProperty("sun.java.command", ""))) return;
         AgentLog.log("Badlion startup fallback armed; waiting for initialized Minecraft resources.");
@@ -48,6 +49,7 @@ public final class BadlionBootstrapFallback {
                         }
                     }
                     if (minecraft != null) {
+                        MappingRegistry mappings = mappingsSupplier.get();
                         MappingRegistry.Namespace namespace = environment.get().namespace();
                         String getter = mappings.mapMethodName(MINECRAFT, "getMinecraft",
                                 "()Lnet/minecraft/client/Minecraft;", namespace);

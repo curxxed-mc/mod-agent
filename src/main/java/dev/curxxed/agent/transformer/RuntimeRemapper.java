@@ -37,7 +37,7 @@ public class RuntimeRemapper implements ClassFileTransformer {
                 + "; retaining direct mappings, skipping optional hierarchy lookup");
     }
 
-    private final MappingRegistry mappings;
+    private final Supplier<MappingRegistry> mappingsSupplier;
     private final Supplier<Environment> environmentSupplier;
     private final Set<String> modClassNames;
     private final Set<String> remapLoaders;
@@ -45,16 +45,16 @@ public class RuntimeRemapper implements ClassFileTransformer {
     public RuntimeRemapper(Set<String> modClassNames,
                            MappingRegistry mappings,
                            Supplier<Environment> environmentSupplier) {
-        this(modClassNames, mappings, environmentSupplier, java.util.Collections.emptySet());
+        this(modClassNames, () -> mappings, environmentSupplier, java.util.Collections.emptySet());
     }
 
-    public RuntimeRemapper(Set<String> modClassNames, MappingRegistry mappings,
+    public RuntimeRemapper(Set<String> modClassNames, Supplier<MappingRegistry> mappings,
                            Supplier<Environment> environmentSupplier, Set<String> remapLoaders) {
         this.modClassNames = modClassNames;
-        this.mappings = mappings;
+        this.mappingsSupplier = mappings;
         this.environmentSupplier = environmentSupplier;
         this.remapLoaders = java.util.Collections.unmodifiableSet(new HashSet<>(remapLoaders));
-        AgentLog.log("RuntimeRemapper ready: " + mappings.classCount() + " classes, " + mappings.methodCount() + " methods, " + mappings.fieldCount() + " fields.");
+        AgentLog.log("RuntimeRemapper ready.");
     }
 
     @Override
@@ -72,7 +72,7 @@ public class RuntimeRemapper implements ClassFileTransformer {
             protectedNames = new HashSet<>(modClassNames);
             protectedNames.add(className);
         }
-        byte[] remapped = remapBytes(classfileBuffer, mappings, environment, protectedNames, loader);
+        byte[] remapped = remapBytes(classfileBuffer, mappingsSupplier.get(), environment, protectedNames, loader);
         if (remapped == classfileBuffer) return null;
 
         AgentLog.log("Remapped " + className + " to " + environment + " runtime names");

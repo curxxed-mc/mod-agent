@@ -22,6 +22,8 @@ public class MappingRegistry {
         OBF, SRG, MCP
     }
 
+    private static final Namespace[] NAMESPACES = Namespace.values();
+
     private final EnumMap<Namespace, Map<String, ClassMapping>> classesByName =
             new EnumMap<>(Namespace.class);
 
@@ -31,19 +33,7 @@ public class MappingRegistry {
     private final EnumMap<Namespace, Map<String, MethodMapping>> methodsByKey =
             new EnumMap<>(Namespace.class);
 
-    private final EnumMap<Namespace, Map<String, FieldMapping>> uniqueFieldsByName =
-            new EnumMap<>(Namespace.class);
-
-    private final EnumMap<Namespace, Map<String, MethodMapping>> uniqueMethodsByNameDesc =
-            new EnumMap<>(Namespace.class);
-
     private final EnumMap<Namespace, Map<String, MethodMapping>> uniqueMethodsByOwnerName =
-            new EnumMap<>(Namespace.class);
-
-    private final EnumMap<Namespace, Set<String>> ambiguousFieldsByName =
-            new EnumMap<>(Namespace.class);
-
-    private final EnumMap<Namespace, Set<String>> ambiguousMethodsByNameDesc =
             new EnumMap<>(Namespace.class);
 
     private final EnumMap<Namespace, Set<String>> ambiguousMethodsByOwnerName =
@@ -58,24 +48,20 @@ public class MappingRegistry {
     // This gives us an owner-agnostic last-resort lookup when the owner-based chain
     // walk fails (e.g. because the runtime class loader doesn't expose class bytes for
     // hierarchy traversal, or because the declaring class differs from the call-site owner).
-    private final Map<String, MethodMapping> methodsBySrgName = new HashMap<>();
-    private final Map<String, FieldMapping>  fieldsBySrgName  = new HashMap<>();
+    private final Map<String, MethodMapping> methodsBySrgName = new HashMap<>(32768);
+    private final Map<String, FieldMapping>  fieldsBySrgName  = new HashMap<>(16384);
 
     private int classCount;
     private int fieldCount;
     private int methodCount;
 
     public MappingRegistry() {
-        for (Namespace namespace : Namespace.values()) {
-            classesByName.put(namespace, new HashMap<>());
-            fieldsByKey.put(namespace, new HashMap<>());
-            methodsByKey.put(namespace, new HashMap<>());
-            uniqueFieldsByName.put(namespace, new HashMap<>());
-            uniqueMethodsByNameDesc.put(namespace, new HashMap<>());
-            uniqueMethodsByOwnerName.put(namespace, new HashMap<>());
-            ambiguousFieldsByName.put(namespace, new HashSet<>());
-            ambiguousMethodsByNameDesc.put(namespace, new HashSet<>());
-            ambiguousMethodsByOwnerName.put(namespace, new HashSet<>());
+        for (Namespace namespace : NAMESPACES) {
+            classesByName.put(namespace, new HashMap<>(4096));
+            fieldsByKey.put(namespace, new HashMap<>(16384));
+            methodsByKey.put(namespace, new HashMap<>(32768));
+            uniqueMethodsByOwnerName.put(namespace, new HashMap<>(32768));
+            ambiguousMethodsByOwnerName.put(namespace, new HashSet<>(2048));
         }
     }
 
@@ -193,10 +179,13 @@ public class MappingRegistry {
 
         BufferedReader reader =
                 new BufferedReader(
-                        new InputStreamReader(is, StandardCharsets.UTF_8));
+                        new InputStreamReader(is, StandardCharsets.UTF_8), 65536);
 
-        List<List<String>> rows = new ArrayList<>();
-
+        // combined.csv orders class rows before field/method rows, so the fast path streams
+        // in a single pass with minimal allocation. Any member row that references an owner
+        // not yet seen as a class is handled cleanly.
+        final Map<String, ClassMapping> obfClasses = registry.classesByName.get(Namespace.OBF);
+        final String[] cols = new String[5];
         String line;
         boolean first = true;
 
@@ -205,122 +194,106 @@ public class MappingRegistry {
                 first = false;
                 continue;
             }
-
-            List<String> parts = parseCsvLine(line);
-
-            if (parts.size() >= 5) {
-                rows.add(parts);
-            }
-        }
-
-        for (List<String> row : rows) {
-
-            if (!"class".equals(col(row, 0))) {
+            if (!extractColumns(line, cols)) {
                 continue;
             }
 
-            String obfName = normalizeInternalName(col(row, 2));
-            String srgName = normalizeInternalName(col(row, 3));
-            String mcpName = normalizeInternalName(
-                    emptyTo(col(row, 4), srgName)
-            );
+            String type = cols[0];
+            if ("class".equals(type)) {
+                String obfName = normalizeInternalName(cols[2]);
+                String srgName = normalizeInternalName(cols[3]);
+                String mcpName = normalizeInternalName(emptyTo(cols[4], srgName));
+                if (obfName.isEmpty() || srgName.isEmpty()) continue;
+                registry.addClass(new ClassMapping(obfName, srgName, mcpName));
+            } else if ("field".equals(type) || "method".equals(type)) {
+                String obfOwner = normalizeInternalName(cols[1]);
+                String obfNameDesc = cols[2];
+                String srgName = cols[3];
+                String mcpName = emptyTo(cols[4], srgName);
+                if (obfOwner.isEmpty() || obfNameDesc.isEmpty() || srgName.isEmpty()) continue;
 
-            if (obfName.isEmpty() || srgName.isEmpty()) {
-                continue;
-            }
+                ClassMapping owner = obfClasses.get(obfOwner);
+                if (owner == null) {
+                    owner = new ClassMapping(obfOwner, obfOwner, obfOwner);
+                    registry.addClass(owner);
+                }
 
-            registry.addClass(
-                    new ClassMapping(obfName, srgName, mcpName)
-            );
-        }
+                if ("field".equals(type)) {
+                    registry.addField(new FieldMapping(owner, obfNameDesc, srgName, mcpName));
+                } else {
+                    int spaceIndex = obfNameDesc.indexOf(' ');
+                    String obfName = spaceIndex >= 0 ? obfNameDesc.substring(0, spaceIndex) : obfNameDesc;
+                    String obfDesc = spaceIndex >= 0 ? obfNameDesc.substring(spaceIndex + 1) : "";
 
-        for (List<String> row : rows) {
+                    String srgDesc = remapObfDescriptor(obfDesc, obfClasses, Namespace.SRG);
+                    String mcpDesc = remapObfDescriptor(obfDesc, obfClasses, Namespace.MCP);
 
-            String type = col(row, 0);
-
-            if (!"field".equals(type) && !"method".equals(type)) {
-                continue;
-            }
-
-            String obfOwner = normalizeInternalName(col(row, 1));
-            String obfNameDesc = col(row, 2);
-
-            String srgName = col(row, 3);
-            String mcpName = emptyTo(col(row, 4), srgName);
-
-            if (obfOwner.isEmpty()
-                    || obfNameDesc.isEmpty()
-                    || srgName.isEmpty()) {
-                continue;
-            }
-
-            ClassMapping owner =
-                    registry.classByName(Namespace.OBF, obfOwner);
-
-            if (owner == null) {
-                owner = new ClassMapping(
-                        obfOwner,
-                        obfOwner,
-                        obfOwner
-                );
-
-                registry.addClass(owner);
-            }
-
-            if ("field".equals(type)) {
-
-                FieldMapping field =
-                        new FieldMapping(
-                                owner,
-                                obfNameDesc,
-                                srgName,
-                                mcpName
-                        );
-
-                registry.addField(field);
-
-            } else {
-
-                int spaceIndex = obfNameDesc.indexOf(' ');
-
-                String obfName =
-                        spaceIndex >= 0
-                                ? obfNameDesc.substring(0, spaceIndex)
-                                : obfNameDesc;
-
-                String obfDesc =
-                        spaceIndex >= 0
-                                ? obfNameDesc.substring(spaceIndex + 1)
-                                : "";
-
-                String srgDesc =
-                        registry.remapDescriptor(
-                                obfDesc,
-                                Namespace.SRG
-                        );
-
-                String mcpDesc =
-                        registry.remapDescriptor(
-                                obfDesc,
-                                Namespace.MCP
-                        );
-
-                MethodMapping method =
-                        new MethodMapping(
-                                owner,
-                                obfName,
-                                obfDesc,
-                                srgName,
-                                srgDesc,
-                                mcpName,
-                                mcpDesc
-                        );
-
-                registry.addMethod(method);
+                    registry.addMethod(new MethodMapping(
+                            owner, obfName, obfDesc, srgName, srgDesc, mcpName, mcpDesc));
+                }
             }
         }
 
         return registry;
+    }
+
+    private static boolean extractColumns(String line, String[] out) {
+        if (line.indexOf('"') >= 0) {
+            List<String> parts = parseCsvLine(line);
+            if (parts.size() < 5) return false;
+            for (int i = 0; i < 5; i++) out[i] = parts.get(i).trim();
+            return true;
+        }
+        int start = 0;
+        int len = line.length();
+        for (int col = 0; col < 5; col++) {
+            int comma = line.indexOf(',', start);
+            if (comma < 0) {
+                if (col < 4) return false;
+                out[col] = trimSlice(line, start, len);
+                return true;
+            }
+            out[col] = trimSlice(line, start, comma);
+            start = comma + 1;
+        }
+        return true;
+    }
+
+    private static String trimSlice(String s, int start, int end) {
+        while (start < end && s.charAt(start) <= ' ') start++;
+        while (end > start && s.charAt(end - 1) <= ' ') end--;
+        return s.substring(start, end);
+    }
+
+    /// Fast descriptor remapper for OBF descriptors during load: scans L...; directly against
+    /// the OBF class table without ASM Type allocation or multi-namespace lookups.
+    private static String remapObfDescriptor(String obfDesc,
+                                             Map<String, ClassMapping> obfClasses,
+                                             Namespace targetNamespace) {
+        if (obfDesc.isEmpty()) return obfDesc;
+        int l = obfDesc.indexOf('L');
+        if (l < 0) return obfDesc;
+
+        StringBuilder out = null;
+        int pos = 0;
+        while (l >= 0) {
+            int semi = obfDesc.indexOf(';', l + 1);
+            if (semi < 0) break;
+            String internal = obfDesc.substring(l + 1, semi);
+            ClassMapping mapping = obfClasses.get(internal);
+            if (mapping != null) {
+                String mapped = mapping.name(targetNamespace);
+                if (!mapped.equals(internal)) {
+                    if (out == null) out = new StringBuilder(obfDesc.length() + 32);
+                    out.append(obfDesc, pos, l + 1).append(mapped).append(';');
+                    pos = semi + 1;
+                }
+            }
+            l = obfDesc.indexOf('L', semi + 1);
+        }
+        if (out == null) return obfDesc;
+        if (pos < obfDesc.length()) out.append(obfDesc, pos, obfDesc.length());
+        return out.toString();
     }
 
     public void registerSuperClass(String child, String parent) {
@@ -339,7 +312,7 @@ public class MappingRegistry {
 
         if (childMapping != null && parentMapping != null) {
 
-            for (Namespace ns : Namespace.values()) {
+            for (Namespace ns : NAMESPACES) {
 
                 addParent(
                         childMapping.name(ns),
@@ -632,7 +605,7 @@ public class MappingRegistry {
 
         classCount++;
 
-        for (Namespace namespace : Namespace.values()) {
+        for (Namespace namespace : NAMESPACES) {
 
             classesByName.get(namespace)
                     .put(mapping.name(namespace), mapping);
@@ -643,7 +616,7 @@ public class MappingRegistry {
 
         fieldCount++;
 
-        for (Namespace namespace : Namespace.values()) {
+        for (Namespace namespace : NAMESPACES) {
 
             String key =
                     fieldKey(
@@ -653,13 +626,6 @@ public class MappingRegistry {
 
             fieldsByKey.get(namespace)
                     .put(key, mapping);
-
-            putUnique(
-                    uniqueFieldsByName.get(namespace),
-                    ambiguousFieldsByName.get(namespace),
-                    mapping.name(namespace),
-                    mapping
-            );
         }
 
         // SRG field_ names are globally unique — index for owner-agnostic fallback lookup.
@@ -673,38 +639,22 @@ public class MappingRegistry {
 
         methodCount++;
 
-        for (Namespace namespace : Namespace.values()) {
+        for (Namespace namespace : NAMESPACES) {
 
-            String key =
-                    methodKey(
-                            mapping.ownerName(namespace),
-                            mapping.name(namespace),
-                            mapping.desc(namespace)
-                    );
+            String ownerName = mapping.ownerName(namespace);
+            String name = mapping.name(namespace);
+            String desc = mapping.desc(namespace);
+            String ownerDotName = fieldKey(ownerName, name);
 
             methodsByKey.get(namespace)
-                    .put(key, mapping);
+                    .put(ownerDotName + desc, mapping);
 
             putUnique(
                     uniqueMethodsByOwnerName.get(namespace),
                     ambiguousMethodsByOwnerName.get(namespace),
-                    fieldKey(
-                            mapping.ownerName(namespace),
-                            mapping.name(namespace)
-                    ),
+                    ownerDotName,
                     mapping
             );
-
-            if (!mapping.desc(namespace).isEmpty()) {
-
-                putUnique(
-                        uniqueMethodsByNameDesc.get(namespace),
-                        ambiguousMethodsByNameDesc.get(namespace),
-                        mapping.name(namespace)
-                                + mapping.desc(namespace),
-                        mapping
-                );
-            }
         }
 
         // SRG func_ names are globally unique — index for owner-agnostic fallback lookup.
@@ -721,7 +671,7 @@ public class MappingRegistry {
 
     private ClassMapping findClass(String internalName) {
 
-        for (Namespace namespace : Namespace.values()) {
+        for (Namespace namespace : NAMESPACES) {
 
             ClassMapping mapping =
                     classByName(namespace, internalName);
@@ -749,7 +699,7 @@ public class MappingRegistry {
 
             ClassMapping ownerMapping = findClass(owner);
 
-            for (Namespace namespace : Namespace.values()) {
+            for (Namespace namespace : NAMESPACES) {
 
                 String startOwner =
                         ownerMapping != null
@@ -822,7 +772,7 @@ public class MappingRegistry {
 
             ClassMapping ownerMapping = findClass(owner);
 
-            for (Namespace namespace : Namespace.values()) {
+            for (Namespace namespace : NAMESPACES) {
 
                 String namespaceOwner =
                         ownerMapping != null
