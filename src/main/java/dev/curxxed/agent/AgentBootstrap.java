@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 public class AgentBootstrap {
@@ -65,9 +66,15 @@ public class AgentBootstrap {
             return;
         }
 
-        // Clear Lunar bake cache both on start & when quitting.
-        clearBakeCache();
-        Runtime.getRuntime().addShutdownHook(new Thread(AgentBootstrap::clearBakeCache, "agent-bake-cache-clear"));
+        final String command = System.getProperty("sun.java.command", "");
+        final boolean lunarLaunch = Environment.isLunarLaunch() || command.contains("com.moonsworth");
+        final boolean badlionLaunch = BadlionBootstrapFallback.isBadlionLaunch(command);
+
+        // Clear Lunar bake cache both on start & when quitting (Lunar only).
+        if (lunarLaunch) {
+            clearBakeCache();
+            Runtime.getRuntime().addShutdownHook(new Thread(AgentBootstrap::clearBakeCache, "agent-bake-cache-clear"));
+        }
 
         AgentLog.log("premain fired, config: " + args);
 
@@ -117,13 +124,30 @@ public class AgentBootstrap {
 
         Set<String> modClassNames = collectModClassNames(mods);
         AgentLog.log("Tracking " + modClassNames.size() + " mod classes for transformation.");
-        MappingRegistry mappings = loadMappings();
+        // Java 8 compiles no code until premain returns, so everything here runs interpreted, 10-20x
+        // slower. Defer mappings and ASM transformer initialization until the first target class
+        // arrives (after premain returns and JIT is active) across all launchers; -Dmodagent.asm.eager=true
+        // restores eager initialization if needed.
+        Supplier<MappingRegistry> mappings = memoize(AgentBootstrap::loadMappings);
         AtomicReference<Environment> runtimeEnvironment =
                 new AtomicReference<>(Environment.detectRuntimeEnvironment());
-        Map<String, String> accessorRenames = buildAccessorRenameMap(mods);
+        final boolean eagerAsm = eagerAsmInit();
+        if (eagerAsm) mappings.get();
+
+        boolean anyMixinMod = false;
+        for (ModEntry mod : mods) {
+            if (hasMixinConfig(mod)) {
+                anyMixinMod = true;
+                break;
+            }
+        }
+        Map<String, String> accessorRenames = anyMixinMod ? buildAccessorRenameMap(mods) : Collections.emptyMap();
         AgentLog.log("Accessor renames planned: " + accessorRenames.size());
+
         inst.addTransformer(new MinecraftBootstrapTransformer(mappings, runtimeEnvironment), true);
-        inst.addTransformer(new MixinAnnotationPatcher(modClassNames, mappings, runtimeEnvironment::get), true);
+        if (anyMixinMod) {
+            inst.addTransformer(new MixinAnnotationPatcher(modClassNames, mappings, runtimeEnvironment::get), true);
+        }
         Set<String> remapLoaders = new HashSet<>();
         for (ModEntry mod : mods) {
             if (mod.getRemapLoaders() == null) continue;
@@ -133,23 +157,31 @@ public class AgentBootstrap {
         }
         inst.addTransformer(new RuntimeRemapper(modClassNames, mappings, runtimeEnvironment::get, remapLoaders), true);
         inst.addTransformer(new EventConstructorPatcher(modClassNames), true);
-        inst.addTransformer(new AccessorConflictPatcher(modClassNames, accessorRenames), true);
+        if (!accessorRenames.isEmpty()) {
+            inst.addTransformer(new AccessorConflictPatcher(modClassNames, accessorRenames), true);
+        }
         AgentLog.log("Transformers registered.");
 
-        final Path mixinPatchDir = createMixinPatchDir();
+        final boolean needMixinRegistrar = anyMixinMod || lunarLaunch
+                || (runtimeEnvironment.get() != Environment.OBF && !badlionLaunch);
+        final Path mixinPatchDir = needMixinRegistrar ? createMixinPatchDir() : null;
         for (ModEntry mod : mods) {
             if (mod.getAsm() == null || mod.getAsm().isEmpty()) {
                 continue;
             }
-            registerAsm(inst, mod, mappings, runtimeEnvironment, modClassNames, hasMixinConfig(mod) ? mixinPatchDir : null);
+            registerAsm(inst, mod, mappings, runtimeEnvironment, modClassNames, hasMixinConfig(mod) ? mixinPatchDir : null, eagerAsm);
         }
 
-        BadlionFinalStage.setInstrumentation(inst);
-        BadlionFinalStage.install();
-        BadlionBootstrapFallback.start(inst, mappings, runtimeEnvironment);
+        if (badlionLaunch) {
+            BadlionFinalStage.setInstrumentation(inst);
+            BadlionFinalStage.install();
+            BadlionBootstrapFallback.start(inst, mappings, runtimeEnvironment);
+        }
 
-        Thread mixinRegistrar = createMixinRegistrar(inst, agentJar, mods, mixinPatchDir, mappings, runtimeEnvironment, modClassNames, accessorRenames);
-        mixinRegistrar.start();
+        if (needMixinRegistrar) {
+            Thread mixinRegistrar = createMixinRegistrar(inst, agentJar, mods, mixinPatchDir, mappings, runtimeEnvironment, modClassNames, accessorRenames);
+            mixinRegistrar.start();
+        }
     }
 
     private static Path createMixinPatchDir() {
@@ -225,7 +257,7 @@ public class AgentBootstrap {
         }
     }
 
-    private static Thread createMixinRegistrar(Instrumentation inst, File agentJar, List<ModEntry> mods, Path patchDir, MappingRegistry mappings,
+    private static Thread createMixinRegistrar(Instrumentation inst, File agentJar, List<ModEntry> mods, Path patchDir, Supplier<MappingRegistry> mappings,
                                                AtomicReference<Environment> runtimeEnvironment, Set<String> modClassNames, Map<String, String> accessorRenames) {
         Thread mixinRegistrar = new Thread(() -> {
             try {
@@ -248,7 +280,7 @@ public class AgentBootstrap {
                 if (patchDir != null) {
                     for (ModEntry mod : mods) {
                         if (hasMixinConfig(mod)) {
-                            prePatchMixinMod(mod, patchDir, mappings, runtimeEnvironment.get(), modClassNames, accessorRenames, mixinLoader, patchedClasses);
+                            prePatchMixinMod(mod, patchDir, mappings.get(), runtimeEnvironment.get(), modClassNames, accessorRenames, mixinLoader, patchedClasses);
                         }
                     }
                     try (JarFile agentJf = new JarFile(agentJar)) {
@@ -505,15 +537,28 @@ public class AgentBootstrap {
         final String MIXIN    = "Lorg/spongepowered/asm/mixin/Mixin;";
 
         for (ModEntry mod : mods) {
+            if (!hasMixinConfig(mod)) continue;
             File f = new File(mod.getJar());
             if (!f.exists()) continue;
             String prefix = deriveModPrefix(mod.getMixin());
 
             try (JarFile jf = new JarFile(f)) {
-                for (java.util.jar.JarEntry entry : Collections.list(jf.entries())) {
-                    if (!entry.getName().endsWith(".class")) continue;
+                List<String> mixinPaths = resolveMixinClassPaths(jf, mod.getMixin());
+                List<JarEntry> entriesToScan = new ArrayList<>();
+                if (!mixinPaths.isEmpty()) {
+                    for (String path : mixinPaths) {
+                        JarEntry entry = jf.getJarEntry(path);
+                        if (entry != null) entriesToScan.add(entry);
+                    }
+                } else {
+                    for (JarEntry entry : Collections.list(jf.entries())) {
+                        if (entry.getName().endsWith(".class")) entriesToScan.add(entry);
+                    }
+                }
+                for (JarEntry entry : entriesToScan) {
                     try (InputStream is = jf.getInputStream(entry)) {
-                        byte[] bytes       = toByteArray(is);
+                        byte[] bytes = toByteArray(is);
+                        if (!containsUtf8(bytes, "org/spongepowered/asm/mixin/Mixin")) continue;
                         String internalName = entry.getName().replace(".class", "");
                         org.objectweb.asm.ClassReader cr = new org.objectweb.asm.ClassReader(bytes);
                         boolean[] isMixin = {false};
@@ -712,6 +757,41 @@ public class AgentBootstrap {
         ModLifecycleInvoker.invokeLifecycle(instance, configDir, modLoader);
     }
 
+    /// Whether the mods' ASM transformers start inside premain. Defaults to false across all
+    /// launchers so Java 8 JIT compiles the initialization after premain returns;
+    /// -Dmodagent.asm.eager=true|false overrides.
+    static boolean eagerAsmInit() {
+        final String option = System.getProperty("modagent.asm.eager", "");
+        final boolean eager = !option.isEmpty() && Boolean.parseBoolean(option);
+        AgentLog.log("ASM transformers start " + (eager ? "in premain." : "on first target class."));
+        return eager;
+    }
+
+    private static String minecraftHint(Environment environment) {
+        return environment == Environment.OBF ? "ave"
+                : environment == Environment.SRG ? "srg"
+                : "net/minecraft/client/Minecraft";
+    }
+
+    /// Computes once, on first use, from whichever thread asks first.
+    static <T> Supplier<T> memoize(Supplier<T> source) {
+        return new Supplier<T>() {
+            private volatile T value;
+
+            @Override
+            public T get() {
+                T v = value;
+                if (v == null) {
+                    synchronized (this) {
+                        v = value;
+                        if (v == null) value = v = source.get();
+                    }
+                }
+                return v;
+            }
+        };
+    }
+
     public static MappingRegistry loadMappings() {
         String resource = "/mappings/combined.csv";
         try (InputStream is = AgentBootstrap.class.getResourceAsStream(resource)) {
@@ -750,6 +830,7 @@ public class AgentBootstrap {
                     if (!entry.getName().endsWith(".class")) continue;
                     try (InputStream is = jf.getInputStream(entry)) {
                         byte[] bytes = toByteArray(is);
+                        if (!containsUtf8(bytes, "net/minecraftforge/fml/common/Mod")) continue;
                         ClassReader cr = new ClassReader(bytes);
                         String[] modClass = {null};
                         cr.accept(new ClassVisitor(Opcodes.ASM9) {
@@ -855,31 +936,34 @@ public class AgentBootstrap {
         return out.toByteArray();
     }
 
-    private static void registerAsm(Instrumentation inst, ModEntry mod, MappingRegistry mappings,
+    private static void registerAsm(Instrumentation inst, ModEntry mod, Supplier<MappingRegistry> mappings,
                                     AtomicReference<Environment> runtimeEnvironment,
-                                    Set<String> modClassNames, Path mixinPatchDir) {
+                                    Set<String> modClassNames, Path mixinPatchDir, boolean eager) {
         final String asmClassName = mod.getAsm();
         final File modJarFile = new File(mod.getJar());
 
-        // Load and initialize the transformer immediately. Lunar can define a handful of
-        // Minecraft classes while its mixin pipeline is still starting; waiting for the
-        // first GenesisClassLoader callback allowed those classes to permanently bypass ASM.
-        final AsmHandle eagerHandle = initializeAsmTransformer(
+        // When deferred (the default), the exact same initializeAsmTransformer call runs on the
+        // first class that passes the target gate (first Minecraft class on vanilla, first
+        // Genesis/Ichor class on Lunar, first OBF game class on Badlion) once JIT is active.
+        final AsmHandle eagerHandle = eager ? initializeAsmTransformer(
                 asmClassName, modJarFile, ClassLoader.getSystemClassLoader(),
-                runtimeEnvironment.get() == Environment.OBF ? "ave"
-                        : runtimeEnvironment.get() == Environment.SRG ? "srg"
-                        : "net/minecraft/client/Minecraft");
+                minecraftHint(runtimeEnvironment.get())) : null;
+        final boolean deferredInit = !eager;
 
         ClassFileTransformer asmTransformer = new ClassFileTransformer() {
             private volatile Method transform = eagerHandle != null ? eagerHandle.transform : null;
             private volatile ClassLoader transformerLoader = eagerHandle != null ? eagerHandle.loader : null;
+            private volatile boolean initFailed = false;
             private final Object initLock = new Object();
+            private volatile Thread initializing;
             private final Set<ClassLoader> preparedLoaders =
                     Collections.newSetFromMap(new IdentityHashMap<ClassLoader, Boolean>());
 
             @Override
             public byte[] transform(ClassLoader loader, String className, Class<?> classBeingRedefined, ProtectionDomain protectionDomain, byte[] classfileBuffer) {
                 if (className == null) return null;
+                // Skip classes loaded re-entrantly while the ASM transformer initializes.
+                if (initializing == Thread.currentThread()) return null;
                 // The diagnostic retransformation must not re-add accessor methods/interfaces.
                 if (BadlionTickProbe.isProbeRetransformation(classBeingRedefined)) return null;
 
@@ -889,7 +973,8 @@ public class AgentBootstrap {
                 // on Minecraft let those base classes bypass the mod's patches for the whole session.
                 final boolean badlionGameClass = BadlionFinalStage.isInstalled()
                         && runtimeEnvironment.get() == Environment.OBF
-                        && mappings.hasClass(MappingRegistry.Namespace.OBF, className);
+                        && (className.indexOf('/') < 0 || className.startsWith("net/minecraft/"))
+                        && mappings.get().hasClass(MappingRegistry.Namespace.OBF, className);
                 final boolean genesisLoader = isGenesisLoader(loader);
                 final boolean ichorLoader = isIchorLoader(loader);
                 final boolean prepared;
@@ -932,13 +1017,25 @@ public class AgentBootstrap {
 
                 Method m = transform;
                 if (m == null) {
+                    if (initFailed) return null;
                     synchronized (initLock) {
                         m = transform;
                         if (m == null) {
-                            final AsmHandle handle = initializeAsmTransformer(
-                                    asmClassName, modJarFile, loader,
-                                    className.equals("ave") ? "ave" : "net/minecraft/client/Minecraft");
+                            if (initFailed) return null;
+                            final AsmHandle handle;
+                            initializing = Thread.currentThread();
+                            try {
+                                handle = deferredInit
+                                        ? initializeAsmTransformer(asmClassName, modJarFile,
+                                                ClassLoader.getSystemClassLoader(),
+                                                minecraftHint(runtimeEnvironment.get()))
+                                        : initializeAsmTransformer(asmClassName, modJarFile, loader,
+                                                className.equals("ave") ? "ave" : "net/minecraft/client/Minecraft");
+                            } finally {
+                                initializing = null;
+                            }
                             if (handle == null) {
+                                initFailed = true;
                                 return null;
                             }
                             transformerLoader = handle.loader;
@@ -956,11 +1053,11 @@ public class AgentBootstrap {
                             && runtimeEnvironment.get() != Environment.MCP) {
                         if (BadlionFinalStage.isInstalled()) {
                             transformed = RuntimeRemapper.remapInjectedBytes(classfileBuffer, transformed,
-                                    mappings, runtimeEnvironment.get(), modClassNames, loader);
+                                    mappings.get(), runtimeEnvironment.get(), modClassNames, loader);
                             AgentLog.log("Badlion post-ASM remap scoped to additions for " + className
                                     + "; original client member names retained");
                         } else {
-                            transformed = RuntimeRemapper.remapBytes(transformed, mappings,
+                            transformed = RuntimeRemapper.remapBytes(transformed, mappings.get(),
                                     runtimeEnvironment.get(), modClassNames, loader);
                         }
                     }
@@ -968,7 +1065,7 @@ public class AgentBootstrap {
                     return transformed;
                 } catch (InvocationTargetException e) {
                     AgentLog.log("Failed transforming " + className);
-                    AsmFailureDiagnostics.log(className, classfileBuffer, mappings, runtimeEnvironment.get());
+                    AsmFailureDiagnostics.log(className, classfileBuffer, mappings.get(), runtimeEnvironment.get());
                     final Throwable cause = e.getCause();
                     if (cause != null) {
                         final StringWriter sw = new StringWriter();
