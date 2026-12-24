@@ -20,7 +20,7 @@ The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-ag
 
 **Game won't start: `Error opening zip file or JAR manifest missing : C:\Users\my`**
 
-A path in your JVM argument contains a space, for example a Windows username like `my name`. Lunar splits the JVM Arguments field on every space and doesn't support quotes. So `-javaagent:C:\Users\my name\Mod-Agent-1.0.0.jar=...` reaches Java cut off at the space, and adding quotes doesn't help.
+A path in your JVM argument contains a space, for example a Windows username like `my name`. Lunar splits the JVM Arguments field on every space and doesn't support quotes. So `-javaagent:C:\Users\my name\Mod-Agent-1.1.1.jar=...` reaches Java cut off at the space, and adding quotes doesn't help.
 
 To fix it, press **Copy JVM argument** in the agent's window. It copies the agent and config to a folder without spaces and gives you a working argument. Or move `Mod-Agent-<version>.jar` and `agent-mods.json` to a folder with no spaces anywhere in its path, such as `C:\mod-agent\`, and update the JVM argument yourself.
 

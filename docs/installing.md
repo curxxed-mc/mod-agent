@@ -42,7 +42,7 @@ java -jar Mod-Agent-<version>.jar lunar-argument --config agent-mods.json
 To write it by hand instead, add this under **Settings → JVM Arguments**, replacing both paths with wherever you placed the files:
 
 ```
--javaagent:C:\Users\<User>\Documents\mod-agent\Mod-Agent-1.0.0.jar=C:\Users\<User>\Documents\mod-agent\agent-mods.json
+-javaagent:C:\Users\<User>\Documents\mod-agent\Mod-Agent-1.1.1.jar=C:\Users\<User>\Documents\mod-agent\agent-mods.json
 ```
 
 ## Vanilla 1.8.9
