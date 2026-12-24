@@ -44,6 +44,7 @@ public class AgentBootstrap {
     private static final String JAR_PATHS_PROPERTY = "lunar.agent.bootstrap.jar.paths";
     private static final String BOOTSTRAPPED_PROPERTY = "lunar.agent.bootstrap.initialized";
     private static final String FORGE_MOD_DESC     = "Lnet/minecraftforge/fml/common/Mod;";
+    private static volatile Thread modScan;
 
     public static void premain(String args, Instrumentation inst) throws Exception {
         // Launcher JVM fields keep whatever was pasted, often a trailing newline from a terminal copy,
@@ -101,12 +102,7 @@ public class AgentBootstrap {
             }
         }
 
-        String serialized = buildModListProperty(mods);
-        if (!serialized.isEmpty()) {
-            AgentLog.log("Setting MOD_LIST_PROPERTY = " + serialized);
-            System.setProperty(MOD_LIST_PROPERTY, serialized);
-            AgentLog.log("Mod list property set: " + serialized);
-        }
+        startModScan(mods);
 
         StringBuilder jarPaths = new StringBuilder();
         for (ModEntry mod : mods) {
@@ -642,6 +638,7 @@ public class AgentBootstrap {
             System.setProperty(BOOTSTRAPPED_PROPERTY, "true");
         }
 
+        awaitModScanFromSystemLoader();
         String modList = System.getProperty(MOD_LIST_PROPERTY);
         AgentLog.log("bootstrap property = " + System.getProperty(MOD_LIST_PROPERTY));
         if (modList == null || modList.isEmpty()) {
@@ -809,6 +806,41 @@ public class AgentBootstrap {
         } catch (Exception e) {
             AgentLog.log("Failed to load mappings " + resource + ": " + e);
             return new MappingRegistry();
+        }
+    }
+
+    /// Reads every class in the mod jars, which is slow in premain on Java 8. Only bootstrapLoadedMods
+    /// needs the result, so it runs in the background.
+    static void startModScan(List<ModEntry> mods) {
+        final Thread scan = new Thread(() -> {
+            try {
+                final String serialized = buildModListProperty(mods);
+                if (!serialized.isEmpty()) System.setProperty(MOD_LIST_PROPERTY, serialized);
+                AgentLog.log("Mod scan finished: " + (serialized.isEmpty() ? "no entrypoints." : serialized));
+            } catch (Throwable t) {
+                AgentLog.log("Mod scan failed: " + t);
+            }
+        }, "agent-mod-scan");
+        scan.setDaemon(true);
+        modScan = scan;
+        scan.start();
+    }
+
+    /// Public for awaitModScanFromSystemLoader, which calls it through reflection.
+    public static void awaitModScan() throws InterruptedException {
+        final Thread scan = modScan;
+        if (scan != null) scan.join();
+    }
+
+    /// MinecraftMixin can run a second copy of this class from the game's loader, but only the system
+    /// loader's copy ran premain and knows about the scan.
+    private static void awaitModScanFromSystemLoader() {
+        try {
+            Class.forName("dev.curxxed.agent.AgentBootstrap", true, ClassLoader.getSystemClassLoader())
+                    .getMethod("awaitModScan").invoke(null);
+        } catch (Exception e) {
+            if (e.getCause() instanceof InterruptedException) Thread.currentThread().interrupt();
+            AgentLog.log("Could not wait for the mod scan: " + e);
         }
     }
 

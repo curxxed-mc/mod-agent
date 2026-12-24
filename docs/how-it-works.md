@@ -6,9 +6,8 @@ The JVM calls the agent's `premain` before anything else. It:
 
 - deletes the Lunar bake cache, so Mixin re-runs on this launch, and registers a shutdown hook that deletes it again on quit;
 - reads your `agent-mods.json`;
-- scans each mod JAR for `@Mod`-annotated classes;
-- registers bytecode transformers;
-- encodes the mod list into a system property for later.
+- starts a background scan of each mod JAR for `@Mod`-annotated classes, whose result goes into a system property that the bootstrap waits for;
+- registers bytecode transformers.
 
 ## 2. Transformers patch classes as they load
 
