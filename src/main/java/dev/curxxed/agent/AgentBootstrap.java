@@ -77,6 +77,7 @@ public class AgentBootstrap {
             Runtime.getRuntime().addShutdownHook(new Thread(AgentBootstrap::clearBakeCache, "agent-bake-cache-clear"));
         }
 
+        AgentLog.log("Mod-Agent " + agentVersion() + " on Java " + System.getProperty("java.version"));
         AgentLog.log("premain fired, config: " + args);
 
         File agentJar = new File(
@@ -114,6 +115,8 @@ public class AgentBootstrap {
             if (f.exists()) {
                 if (jarPaths.length() > 0) jarPaths.append("::");
                 jarPaths.append(f.getAbsolutePath());
+            } else {
+                AgentLog.log("WARNING: mod JAR not found, skipping: " + mod.getJar());
             }
         }
 
@@ -185,6 +188,12 @@ public class AgentBootstrap {
             Thread mixinRegistrar = createMixinRegistrar(inst, agentJar, mods, mixinPatchDir, mappings, runtimeEnvironment, modClassNames, accessorRenames);
             mixinRegistrar.start();
         }
+    }
+
+    private static String agentVersion() {
+        final Package agentPackage = AgentBootstrap.class.getPackage();
+        final String version = agentPackage != null ? agentPackage.getImplementationVersion() : null;
+        return version != null ? version : "(unknown version)";
     }
 
     private static Path createMixinPatchDir() {
@@ -1099,7 +1108,7 @@ public class AgentBootstrap {
                         if (BadlionFinalStage.isInstalled()) {
                             transformed = RuntimeRemapper.remapInjectedBytes(classfileBuffer, transformed,
                                     mappings.get(), runtimeEnvironment.get(), modClassNames, loader);
-                            AgentLog.log("Badlion post-ASM remap scoped to additions for " + className
+                            AgentLog.debug("Badlion post-ASM remap scoped to additions for " + className
                                     + "; original client member names retained");
                         } else {
                             transformed = RuntimeRemapper.remapBytes(transformed, mappings.get(),

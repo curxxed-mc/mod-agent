@@ -5,6 +5,7 @@ Pass these as JVM options (`-D...`) to the game. On Badlion, add them with `setu
 | Property | Default | Description |
 |---|---|---|
 | `modagent.log.file` | `mod-agent.log` next to the agent JAR | Write the log to this file instead. |
+| `modagent.log.debug` | off | Set to `true` to also log per-class details, such as every remapped mod class. |
 | `modagent.badlion.inspectOnly` | off | Set to `true` to log the real methods and calls in `Minecraft` and `EntityRenderer` on Badlion without applying any mods. |
 | `modagent.badlion.finalStage` | `on` | Set to `off` to disable the Badlion final transformer stage. Only useful for debugging. |
 

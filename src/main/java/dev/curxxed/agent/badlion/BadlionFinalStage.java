@@ -91,7 +91,7 @@ public final class BadlionFinalStage {
             byte[] value = header(name, type.getModifiers(),
                     parent == null ? null : parent.getName().replace('.', '/'), names);
             cache(loader).put(name, value);
-            AgentLog.log("Badlion frame metadata resolved from runtime type: " + name);
+            AgentLog.debug("Badlion frame metadata resolved from runtime type: " + name);
             return value;
         } catch (Throwable failure) {
             AgentLog.log("Badlion frame metadata unresolved " + name + ": " + failure);

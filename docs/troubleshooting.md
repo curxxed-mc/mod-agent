@@ -1,10 +1,10 @@
 # Troubleshooting
 
-The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-agent.log` if it can't write there). Every line is tagged `[Mod-Agent]`.
+The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-agent.log` if it can't write there). Every line is tagged `[Mod-Agent]`, and the first one shows the agent version. The log from the launch before is kept as `mod-agent.previous.log`.
 
 ## Log messages
 
-**`ASM: jar not found, skipping` / `Mixin mod JAR not found, skipping`**: the `jar` path in `agent-mods.json` is wrong, or the file doesn't exist at that location. Relative paths resolve next to `agent-mods.json`.
+**`WARNING: mod JAR not found, skipping` / `ASM: jar not found, skipping` / `Mixin mod JAR not found, skipping`**: the `jar` path in `agent-mods.json` is wrong, or the file doesn't exist at that location. Relative paths resolve next to `agent-mods.json`.
 
 **`Mixin config not found in JAR`**: the `mixin` value doesn't match a file at the root of the JAR.
 

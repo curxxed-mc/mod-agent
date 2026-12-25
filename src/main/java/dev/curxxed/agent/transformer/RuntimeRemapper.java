@@ -75,7 +75,7 @@ public class RuntimeRemapper implements ClassFileTransformer {
         byte[] remapped = remapBytes(classfileBuffer, mappingsSupplier.get(), environment, protectedNames, loader);
         if (remapped == classfileBuffer) return null;
 
-        AgentLog.log("Remapped " + className + " to " + environment + " runtime names");
+        AgentLog.debug("Remapped " + className + " to " + environment + " runtime names");
         return remapped;
     }
 

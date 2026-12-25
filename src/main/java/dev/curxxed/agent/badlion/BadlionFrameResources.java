@@ -31,7 +31,7 @@ public final class BadlionFrameResources extends ClassLoader {
                     return new ByteArrayInputStream(bytes);
                 }
             } catch (IOException | RuntimeException failure) {
-                AgentLog.log("ASM frame resource requires runtime metadata: " + name);
+                AgentLog.debug("ASM frame resource requires runtime metadata: " + name);
             }
         }
         byte[] metadata = BadlionFinalStage.runtimeMetadata(name, getParent(), true);
