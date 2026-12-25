@@ -26,6 +26,7 @@ public final class BadlionTickProbe {
     }
 
     public static void reportOutput(String className, byte[] before, byte[] after) {
+        if (!AgentLog.isDebug()) return;
         if (!BadlionBootstrapFallback.isBadlionLaunch(System.getProperty("sun.java.command", ""))) return;
         AgentLog.log("Badlion ASM output for " + className + ": changed="
                 + (after != null && !java.util.Arrays.equals(before, after))

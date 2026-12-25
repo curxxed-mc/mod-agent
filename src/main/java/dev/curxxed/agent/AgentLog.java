@@ -7,6 +7,7 @@ import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -14,9 +15,10 @@ import java.time.format.DateTimeFormatter;
 /**
  * Writes to console as well as its own log file, which will be created in the current directory the agent jar exists in.
  */
-// TODO: Make this an option in the json or remove. My idea would be to have it as a hidden entry, useful for people if they need to debug.
 public final class AgentLog {
 
+    private static final String STARTED_PROPERTY = "modagent.log.started";
+    private static final boolean DEBUG = Boolean.getBoolean("modagent.log.debug");
     private static final Path LOG_FILE;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
 
@@ -33,13 +35,30 @@ public final class AgentLog {
             System.err.println("[Mod-Agent] Cannot select log file; console logging remains available: " + e);
         }
         LOG_FILE = selected;
-        // Only reset our own default log.
-        if (LOG_FILE != null && override.isEmpty()) {
-            try { Files.deleteIfExists(LOG_FILE); }
+        // Only reset our own default log, once per launch: the game's loader can hold a second copy of
+        // this class, which has to keep appending to the same file.
+        if (LOG_FILE != null && override.isEmpty() && !Boolean.getBoolean(STARTED_PROPERTY)) {
+            System.setProperty(STARTED_PROPERTY, "true");
+            try { keepPreviousLog(LOG_FILE); }
             catch (IOException failure) {
                 System.err.println("[Mod-Agent] Cannot reset log file; will attempt append: " + failure);
             }
         }
+    }
+
+    /// Relaunching after a crash must not destroy the log of the crash.
+    static void keepPreviousLog(Path log) throws IOException {
+        if (!Files.exists(log)) return;
+        Files.move(log, log.resolveSibling("mod-agent.previous.log"), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    public static boolean isDebug() {
+        return DEBUG;
+    }
+
+    /// Per-class detail that is only useful when debugging the agent itself (-Dmodagent.log.debug=true).
+    public static void debug(String message) {
+        if (DEBUG) log(message);
     }
 
     public static synchronized void log(String message) {

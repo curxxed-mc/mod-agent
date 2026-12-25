@@ -67,7 +67,7 @@ public final class BadlionBootstrapFallback {
                             schedule(instance, minecraft, scheduler, () -> {
                                 AgentLog.log("Badlion fallback executing on client thread.");
                                 AgentBootstrap.bootstrapLoadedMods(loader);
-                                inspectRuntime(instance, Thread.currentThread());
+                                if (AgentLog.isDebug()) inspectRuntime(instance, Thread.currentThread());
                                 if (!BadlionFinalStage.isInstalled()) {
                                     BadlionTickProbe.start(instrumentation, runtimeMinecraft, tickMethod);
                                 }

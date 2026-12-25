@@ -77,6 +77,7 @@ public class AgentBootstrap {
             Runtime.getRuntime().addShutdownHook(new Thread(AgentBootstrap::clearBakeCache, "agent-bake-cache-clear"));
         }
 
+        AgentLog.log("Mod-Agent " + agentVersion() + " on Java " + System.getProperty("java.version"));
         AgentLog.log("premain fired, config: " + args);
 
         File agentJar = new File(
@@ -104,12 +105,18 @@ public class AgentBootstrap {
 
         startModScan(mods);
 
+        // The first game class needs the mappings, so load them while premain does everything else.
+        Supplier<MappingRegistry> mappings = memoize(AgentBootstrap::loadMappings);
+        startMappingPreload(mappings);
+
         StringBuilder jarPaths = new StringBuilder();
         for (ModEntry mod : mods) {
             File f = new File(mod.getJar());
             if (f.exists()) {
                 if (jarPaths.length() > 0) jarPaths.append("::");
                 jarPaths.append(f.getAbsolutePath());
+            } else {
+                AgentLog.log("WARNING: mod JAR not found, skipping: " + mod.getJar());
             }
         }
 
@@ -118,13 +125,16 @@ public class AgentBootstrap {
             AgentLog.log("JAR paths property set: " + jarPaths);
         }
 
-        Set<String> modClassNames = collectModClassNames(mods);
+        Map<ModEntry, Set<String>> classNamesByMod = new HashMap<>();
+        Set<String> modClassNames = new HashSet<>();
+        for (ModEntry mod : mods) {
+            modClassNames.addAll(classNamesByMod.computeIfAbsent(mod, AgentBootstrap::collectModClassNames));
+        }
         AgentLog.log("Tracking " + modClassNames.size() + " mod classes for transformation.");
         // Java 8 compiles no code until premain returns, so everything here runs interpreted, 10-20x
-        // slower. Defer mappings and ASM transformer initialization until the first target class
-        // arrives (after premain returns and JIT is active) across all launchers; -Dmodagent.asm.eager=true
-        // restores eager initialization if needed.
-        Supplier<MappingRegistry> mappings = memoize(AgentBootstrap::loadMappings);
+        // slower. Defer ASM transformer initialization until the first target class arrives (after
+        // premain returns and JIT is active) across all launchers; -Dmodagent.asm.eager=true restores
+        // eager initialization if needed.
         AtomicReference<Environment> runtimeEnvironment =
                 new AtomicReference<>(Environment.detectRuntimeEnvironment());
         final boolean eagerAsm = eagerAsmInit();
@@ -165,7 +175,7 @@ public class AgentBootstrap {
             if (mod.getAsm() == null || mod.getAsm().isEmpty()) {
                 continue;
             }
-            registerAsm(inst, mod, mappings, runtimeEnvironment, modClassNames, hasMixinConfig(mod) ? mixinPatchDir : null, eagerAsm);
+            registerAsm(inst, mod, mappings, runtimeEnvironment, modClassNames, classNamesByMod.get(mod), hasMixinConfig(mod) ? mixinPatchDir : null, eagerAsm);
         }
 
         if (badlionLaunch) {
@@ -178,6 +188,12 @@ public class AgentBootstrap {
             Thread mixinRegistrar = createMixinRegistrar(inst, agentJar, mods, mixinPatchDir, mappings, runtimeEnvironment, modClassNames, accessorRenames);
             mixinRegistrar.start();
         }
+    }
+
+    private static String agentVersion() {
+        final Package agentPackage = AgentBootstrap.class.getPackage();
+        final String version = agentPackage != null ? agentPackage.getImplementationVersion() : null;
+        return version != null ? version : "(unknown version)";
     }
 
     private static Path createMixinPatchDir() {
@@ -809,6 +825,13 @@ public class AgentBootstrap {
         }
     }
 
+    /// Whoever asks for the mappings before this finishes waits on the memoized supplier.
+    private static void startMappingPreload(Supplier<MappingRegistry> mappings) {
+        final Thread preload = new Thread(mappings::get, "agent-mapping-preload");
+        preload.setDaemon(true);
+        preload.start();
+    }
+
     /// Reads every class in the mod jars, which is slow in premain on Java 8. Only bootstrapLoadedMods
     /// needs the result, so it runs in the background.
     static void startModScan(List<ModEntry> mods) {
@@ -892,23 +915,21 @@ public class AgentBootstrap {
         return sb.toString();
     }
 
-    private static Set<String> collectModClassNames(List<ModEntry> mods) {
+    static Set<String> collectModClassNames(ModEntry mod) {
         Set<String> names = new HashSet<>();
-        for (ModEntry mod : mods) {
-            File f = new File(mod.getJar());
-            if (!f.exists()) continue;
+        File f = new File(mod.getJar());
+        if (!f.exists()) return names;
 
-            List<String> excludes = parseExcludePrefixes(mod.getExclude());
+        List<String> excludes = parseExcludePrefixes(mod.getExclude());
 
-            try (JarFile jf = new JarFile(f)) {
-                jf.stream()
-                        .filter(e -> e.getName().endsWith(".class"))
-                        .map(e -> e.getName().replace(".class", ""))
-                        .filter(name -> excludes.stream().noneMatch(name::startsWith))
-                        .forEach(names::add);
-            } catch (IOException e) {
-                AgentLog.log("Failed to index JAR: " + mod.getJar() + " -- " + e);
-            }
+        try (JarFile jf = new JarFile(f)) {
+            jf.stream()
+                    .filter(e -> e.getName().endsWith(".class"))
+                    .map(e -> e.getName().replace(".class", ""))
+                    .filter(name -> excludes.stream().noneMatch(name::startsWith))
+                    .forEach(names::add);
+        } catch (IOException e) {
+            AgentLog.log("Failed to index JAR: " + mod.getJar() + " -- " + e);
         }
         return names;
     }
@@ -970,7 +991,8 @@ public class AgentBootstrap {
 
     private static void registerAsm(Instrumentation inst, ModEntry mod, Supplier<MappingRegistry> mappings,
                                     AtomicReference<Environment> runtimeEnvironment,
-                                    Set<String> modClassNames, Path mixinPatchDir, boolean eager) {
+                                    Set<String> modClassNames, Set<String> ownClassNames,
+                                    Path mixinPatchDir, boolean eager) {
         final String asmClassName = mod.getAsm();
         final File modJarFile = new File(mod.getJar());
 
@@ -1086,7 +1108,7 @@ public class AgentBootstrap {
                         if (BadlionFinalStage.isInstalled()) {
                             transformed = RuntimeRemapper.remapInjectedBytes(classfileBuffer, transformed,
                                     mappings.get(), runtimeEnvironment.get(), modClassNames, loader);
-                            AgentLog.log("Badlion post-ASM remap scoped to additions for " + className
+                            AgentLog.debug("Badlion post-ASM remap scoped to additions for " + className
                                     + "; original client member names retained");
                         } else {
                             transformed = RuntimeRemapper.remapBytes(transformed, mappings.get(),
@@ -1111,7 +1133,7 @@ public class AgentBootstrap {
             }
         };
         if (BadlionFinalStage.enabledForLaunch()) {
-            BadlionFinalStage.register(asmTransformer, collectModClassNames(Collections.singletonList(mod)));
+            BadlionFinalStage.register(asmTransformer, ownClassNames);
         } else {
             inst.addTransformer(asmTransformer, true);
         }

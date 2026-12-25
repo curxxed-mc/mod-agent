@@ -20,23 +20,33 @@ public class Config {
             if (!(root instanceof Map)) throw new IllegalArgumentException("Config must be an object");
             Object entries = ((Map<?, ?>) root).get("mods");
             if (!(entries instanceof List)) throw new IllegalArgumentException("Config must contain a mods array");
+            int number = 0;
             for (Object entry : (List<?>) entries) {
-                if (!(entry instanceof Map)) throw new IllegalArgumentException("Each mod entry must be an object");
-                Map<?, ?> block = (Map<?, ?>) entry;
-                String jar = extractValue(block, "jar");
-                if (jar == null || jar.isEmpty()) throw new IllegalArgumentException("Each mod needs a jar path");
-                File path = new File(jar);
-                if (!path.isAbsolute()) path = new File(config.getParentFile(), jar);
-                mods.add(new ModEntry(path.toPath().normalize().toString(), extractValue(block, "mixin"),
-                        extractValue(block, "property"), extractValue(block, "asm"),
-                        extractValue(block, "exclude"), extractValue(block, "entrypoint"),
-                        extractValue(block, "remapLoaders")));
+                number++;
+                try {
+                    mods.add(parseEntry(entry, config.getParentFile()));
+                } catch (IllegalArgumentException e) {
+                    AgentLog.log("WARNING: skipping mod entry " + number + " in " + config.getName() + ": " + e.getMessage());
+                }
             }
         } catch (IOException | IllegalArgumentException e) {
             AgentLog.log("Failed to read config: " + e);
-            mods.clear();
         }
         return mods;
+    }
+
+    private static ModEntry parseEntry(Object entry, File configDir) {
+        if (!(entry instanceof Map)) throw new IllegalArgumentException("Each mod entry must be an object");
+        Map<?, ?> block = (Map<?, ?>) entry;
+        String jar = extractValue(block, "jar");
+        if (jar == null || jar.isEmpty()) throw new IllegalArgumentException("Each mod needs a jar path");
+        File path = new File(jar);
+        if (!path.isAbsolute()) path = new File(configDir, jar);
+        // File.toPath throws InvalidPathException, an IllegalArgumentException, for malformed paths.
+        return new ModEntry(path.toPath().normalize().toString(), extractValue(block, "mixin"),
+                extractValue(block, "property"), extractValue(block, "asm"),
+                extractValue(block, "exclude"), extractValue(block, "entrypoint"),
+                extractValue(block, "remapLoaders"));
     }
 
     private static String extractValue(Map<?, ?> block, String key) {
