@@ -6,6 +6,8 @@ The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-ag
 
 **`WARNING: mod JAR not found, skipping` / `ASM: jar not found, skipping` / `Mixin mod JAR not found, skipping`**: the `jar` path in `agent-mods.json` is wrong, or the file doesn't exist at that location. Relative paths resolve next to `agent-mods.json`.
 
+**`WARNING: skipping mod entry`**: that entry in `agent-mods.json` is invalid, for example it has no `jar`. The other mods still load. The message says which entry it is, counting from 1, and what's wrong.
+
 **`Mixin config not found in JAR`**: the `mixin` value doesn't match a file at the root of the JAR.
 
 **`Error in mixin registrar`**: usually the mixin config filename doesn't match what's at the root of the JAR, or the JAR wasn't built with the config on its classpath root.
