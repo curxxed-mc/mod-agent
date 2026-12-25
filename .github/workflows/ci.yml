@@ -24,7 +24,7 @@ jobs:
       - name: Set up JDK 8 (toolchain) and JDK 21 (Gradle)
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: zulu
           java-version: |
             8
             21
