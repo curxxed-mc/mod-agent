@@ -97,6 +97,17 @@ class StartupOptimizationTest {
         }
     }
 
+    @Test
+    void collectModClassNamesAppliesExcludes(@TempDir Path dir) throws Exception {
+        final Path jar = dir.resolve("mod.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            writeClass(out, "example/Kept", false);
+            writeClass(out, "example/libs/Dropped", false);
+        }
+        assertEquals(Collections.singleton("example/Kept"), AgentBootstrap.collectModClassNames(
+                new ModEntry(jar.toString(), null, null, null, "example/libs/")));
+    }
+
     private static void writeClass(JarOutputStream out, String name, boolean mod) throws Exception {
         final ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
