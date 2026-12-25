@@ -1,10 +1,19 @@
 package dev.curxxed.agent;
 
+import dev.curxxed.agent.config.ModEntry;
 import dev.curxxed.agent.mappings.MappingRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -64,5 +73,37 @@ class StartupOptimizationTest {
             if (prev == null) System.clearProperty("modagent.asm.eager");
             else System.setProperty("modagent.asm.eager", prev);
         }
+    }
+
+    @Test
+    void awaitModScanWaitsForDiscoveredMods(@TempDir Path dir) throws Exception {
+        final String modList = "lunar.agent.bootstrap.mods";
+        final Path jar = dir.resolve("mod.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (int i = 0; i < 2000; i++) writeClass(out, "example/Filler" + i, false);
+            writeClass(out, "example/ExampleMod", true);
+        }
+
+        final String previous = System.getProperty(modList);
+        try {
+            System.clearProperty(modList);
+            AgentBootstrap.startModScan(Collections.singletonList(
+                    new ModEntry(jar.toString(), null, "example.injected", null, null)));
+            AgentBootstrap.awaitModScan();
+            assertEquals("example/ExampleMod|example.injected", System.getProperty(modList));
+        } finally {
+            if (previous == null) System.clearProperty(modList);
+            else System.setProperty(modList, previous);
+        }
+    }
+
+    private static void writeClass(JarOutputStream out, String name, boolean mod) throws Exception {
+        final ClassWriter writer = new ClassWriter(0);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        if (mod) writer.visitAnnotation("Lnet/minecraftforge/fml/common/Mod;", true).visitEnd();
+        writer.visitEnd();
+        out.putNextEntry(new JarEntry(name + ".class"));
+        out.write(writer.toByteArray());
+        out.closeEntry();
     }
 }

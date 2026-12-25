@@ -10,7 +10,7 @@ The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-ag
 
 **`Error in mixin registrar`**: usually the mixin config filename doesn't match what's at the root of the JAR, or the JAR wasn't built with the config on its classpath root.
 
-**`No mods to bootstrap.`**: no `@Mod` classes were found during premain scanning and no `entrypoint` is set. Check that your mod has the annotation, that the JAR path is correct, and that you're deploying the `shadowJar` output. If your mod mixes into `startGame` itself, you can ignore this.
+**`No mods to bootstrap.`**: no `@Mod` classes were found in the mod JARs and no `entrypoint` is set. Check that your mod has the annotation, that the JAR path is correct, and that you're deploying the `shadowJar` output. If your mod mixes into `startGame` itself, you can ignore this.
 
 **`Mappings not found`**: `mappings/combined.csv` is missing from the agent JAR, so remapping isn't running and injections silently do nothing. Rebuild with `./gradlew shadowJar`.
 
@@ -20,7 +20,7 @@ The agent logs to `mod-agent.log` next to the agent JAR (or `~/.mod-agent/mod-ag
 
 **Game won't start: `Error opening zip file or JAR manifest missing : C:\Users\my`**
 
-A path in your JVM argument contains a space, for example a Windows username like `my name`. Lunar splits the JVM Arguments field on every space and doesn't support quotes. So `-javaagent:C:\Users\my name\Mod-Agent-1.0.0.jar=...` reaches Java cut off at the space, and adding quotes doesn't help.
+A path in your JVM argument contains a space, for example a Windows username like `my name`. Lunar splits the JVM Arguments field on every space and doesn't support quotes. So `-javaagent:C:\Users\my name\Mod-Agent-1.1.1.jar=...` reaches Java cut off at the space, and adding quotes doesn't help.
 
 To fix it, press **Copy JVM argument** in the agent's window. It copies the agent and config to a folder without spaces and gives you a working argument. Or move `Mod-Agent-<version>.jar` and `agent-mods.json` to a folder with no spaces anywhere in its path, such as `C:\mod-agent\`, and update the JVM argument yourself.
 
