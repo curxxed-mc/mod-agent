@@ -14,8 +14,8 @@ The JVM calls the agent's `premain` before anything else. It:
 | Transformer | What it does |
 |---|---|
 | `MinecraftBootstrapTransformer` | Injects the agent bootstrap into the runtime `Minecraft.startGame` method, including obfuscated `ave.am()V` on vanilla-style clients. |
-| `RuntimeRemapper` | Translates class, method, field and descriptor references from obf, SRG or MCP into the detected runtime namespace, using `mappings/combined.csv`. It follows the superclass and interface chain, so inherited members resolve too. |
-| `MixinAnnotationPatcher` | Remaps mixin string selectors, forces `remap = false`, and clamps `@Mixin` priority to 100, safely below Lunar's own mixins. |
+| `RuntimeRemapper` | Translates class, method, field and descriptor references from obf, SRG or MCP into the detected runtime namespace, using `mappings/combined.csv`. It follows the superclass and interface chain, so inherited members resolve too. Skips mods with `"remap": "false"`. |
+| `MixinAnnotationPatcher` | Remaps mixin targets and selectors, and the names of `@Shadow` and `@Overwrite` methods, even for mods with `"remap": "false"`. Also forces `remap = false`, and clamps `@Mixin` priority to 100, safely below Lunar's own mixins. |
 | `AccessorConflictPatcher` | Renames `@Accessor` and `@Invoker` methods on mixin interfaces with a mod-specific suffix, so they don't clash with Lunar's own methods on the same target class. |
 | `EventConstructorPatcher` | Adds a no-args constructor to any Forge `Event` subclass that's missing one, so the Forge event bus can instantiate it. |
 

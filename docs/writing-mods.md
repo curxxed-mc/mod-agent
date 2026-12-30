@@ -43,7 +43,7 @@ You don't need to do any of the following in your mod source:
 
 - Set `remap = false` on mixin annotations.
 - Keep `@Mixin` priority at or below 100. Higher values are clamped.
-- Translate obf, SRG or MCP names. Class, method, field, descriptor and mixin selector references are remapped to the runtime namespace.
+- Translate obf, SRG or MCP names. Class, method, field, descriptor and mixin selector references are remapped to the runtime namespace. If your mod already does this itself, set [`"remap": "false"`](configuration.md#fields).
 - Avoid clashes between your `@Accessor`/`@Invoker` method names and Lunar's own mixin methods on the same class. Clashing names are renamed.
 - Give custom Forge `Event` subclasses a no-args constructor.
 - Clear Lunar's bake cache. It is cleared on every launch and again when the game quits.

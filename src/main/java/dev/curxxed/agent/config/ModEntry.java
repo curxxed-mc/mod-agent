@@ -16,7 +16,8 @@ import java.util.Objects;
  * Separated with ,
  * Example: example/mod/transformers,example/mod/libs
  *
- * remap = Set to false if the mod remaps its own names, so the agent leaves its bytecode alone. Defaults to true.
+ * remap = Set to false if the mod remaps its own names, so the agent doesn't remap its classes or ASM output. Defaults to true.
+ * Mixins partly bypass this: MixinAnnotationPatcher still remaps their annotations and @Shadow/@Overwrite method names.
  */
 public class ModEntry {
 
