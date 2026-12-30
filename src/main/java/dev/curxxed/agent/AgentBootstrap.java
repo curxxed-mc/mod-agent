@@ -433,6 +433,7 @@ public class AgentBootstrap {
             bytes = AccessorConflictPatcher.applyRenames(bytes, accessorRenames);
         }
 
+        // Runs even with remap=false: the config's refmap is stripped, so nothing else would translate the selectors.
         bytes = MixinAnnotationPatcher.apply(bytes, mappings, runtimeEnvironment);
         return bytes;
     }
