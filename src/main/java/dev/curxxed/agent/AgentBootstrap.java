@@ -127,8 +127,12 @@ public class AgentBootstrap {
 
         Map<ModEntry, Set<String>> classNamesByMod = new HashMap<>();
         Set<String> modClassNames = new HashSet<>();
+        Set<String> remappedClassNames = new HashSet<>();
         for (ModEntry mod : mods) {
-            modClassNames.addAll(classNamesByMod.computeIfAbsent(mod, AgentBootstrap::collectModClassNames));
+            final Set<String> names = classNamesByMod.computeIfAbsent(mod, AgentBootstrap::collectModClassNames);
+            modClassNames.addAll(names);
+            if (mod.isRemap()) remappedClassNames.addAll(names);
+            else AgentLog.log("Remapping is disabled for " + new File(mod.getJar()).getName() + ".");
         }
         AgentLog.log("Tracking " + modClassNames.size() + " mod classes for transformation.");
         // Java 8 compiles no code until premain returns, so everything here runs interpreted, 10-20x
@@ -156,12 +160,14 @@ public class AgentBootstrap {
         }
         Set<String> remapLoaders = new HashSet<>();
         for (ModEntry mod : mods) {
-            if (mod.getRemapLoaders() == null) continue;
+            if (!mod.isRemap() || mod.getRemapLoaders() == null) continue;
             for (String name : mod.getRemapLoaders().split(",")) {
                 if (!name.trim().isEmpty()) remapLoaders.add(name.trim());
             }
         }
-        inst.addTransformer(new RuntimeRemapper(modClassNames, mappings, runtimeEnvironment::get, remapLoaders), true);
+        if (!remappedClassNames.isEmpty() || !remapLoaders.isEmpty()) {
+            inst.addTransformer(new RuntimeRemapper(remappedClassNames, modClassNames, mappings, runtimeEnvironment::get, remapLoaders), true);
+        }
         inst.addTransformer(new EventConstructorPatcher(modClassNames), true);
         if (!accessorRenames.isEmpty()) {
             inst.addTransformer(new AccessorConflictPatcher(modClassNames, accessorRenames), true);
@@ -385,7 +391,7 @@ public class AgentBootstrap {
                 final JarEntry classEntry = jf.getJarEntry(classPath);
                 if (classEntry == null) continue;
                 try (InputStream is = jf.getInputStream(classEntry)) {
-                    final byte[] processed = prePatchMixinClass(toByteArray(is), mappings, environment, modClassNames, accessorRenames, mixinLoader);
+                    final byte[] processed = prePatchMixinClass(toByteArray(is), mod.isRemap(), mappings, environment, modClassNames, accessorRenames, mixinLoader);
                     writePatchFile(patchDir, classPath, processed);
                     patchedClasses.put(classPath.substring(0, classPath.length() - 6).replace('/', '.'), processed);
                 } catch (Exception e) {
@@ -405,18 +411,21 @@ public class AgentBootstrap {
     }
 
     private static byte[] prePatchMixinClass(byte[] bytes,
+                                             boolean remap,
                                              MappingRegistry mappings,
                                              Environment runtimeEnvironment,
                                              Set<String> modClassNames,
                                              Map<String, String> accessorRenames,
                                              ClassLoader loader) {
-        bytes = RuntimeRemapper.remapBytes(
-                bytes,
-                mappings,
-                runtimeEnvironment,
-                modClassNames,
-                loader
-        );
+        if (remap) {
+            bytes = RuntimeRemapper.remapBytes(
+                    bytes,
+                    mappings,
+                    runtimeEnvironment,
+                    modClassNames,
+                    loader
+            );
+        }
 
         bytes = injectExplicitAccessorValues(bytes);
 
@@ -1103,7 +1112,7 @@ public class AgentBootstrap {
                     ClassLoader frameResources = BadlionFinalStage.isInstalled()
                             ? new BadlionFrameResources(loader) : loader;
                     byte[] transformed = (byte[]) m.invoke(null, className, classfileBuffer, frameResources);
-                    if (transformed != null && transformed != classfileBuffer
+                    if (mod.isRemap() && transformed != null && transformed != classfileBuffer
                             && runtimeEnvironment.get() != Environment.MCP) {
                         if (BadlionFinalStage.isInstalled()) {
                             transformed = RuntimeRemapper.remapInjectedBytes(classfileBuffer, transformed,

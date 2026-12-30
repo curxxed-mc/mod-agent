@@ -15,6 +15,8 @@ import java.util.Objects;
  * Should generally be used for shaded libs and everything that shouldn't be remapped.
  * Separated with ,
  * Example: example/mod/transformers,example/mod/libs
+ *
+ * remap = Set to false if the mod remaps its own names, so the agent leaves its bytecode alone. Defaults to true.
  */
 public class ModEntry {
 
@@ -25,6 +27,7 @@ public class ModEntry {
     private final String exclude;
     private final String entrypoint;
     private final String remapLoaders;
+    private final boolean remap;
 
     public ModEntry(String jar, String mixin, String property, String asm, String exclude) {
         this(jar, mixin, property, asm, exclude, null);
@@ -35,6 +38,10 @@ public class ModEntry {
     }
 
     public ModEntry(String jar, String mixin, String property, String asm, String exclude, String entrypoint, String remapLoaders) {
+        this(jar, mixin, property, asm, exclude, entrypoint, remapLoaders, true);
+    }
+
+    public ModEntry(String jar, String mixin, String property, String asm, String exclude, String entrypoint, String remapLoaders, boolean remap) {
         this.jar = jar;
         this.mixin = mixin;
         this.property = property;
@@ -42,10 +49,20 @@ public class ModEntry {
         this.exclude = exclude;
         this.entrypoint = entrypoint;
         this.remapLoaders = remapLoaders;
+        this.remap = remap;
     }
 
-    public String getEntrypoint() { return entrypoint; }
-    public String getRemapLoaders() { return remapLoaders; }
+    public String getEntrypoint() {
+        return entrypoint;
+    }
+
+    public String getRemapLoaders() {
+        return remapLoaders;
+    }
+
+    public boolean isRemap() {
+        return remap;
+    }
 
     public String getJar() {
         return jar;
@@ -75,6 +92,7 @@ public class ModEntry {
                 ", property='" + property + '\'' +
                 ", asm='" + asm + '\"' +
                 ", exclude='" + exclude + '\"' +
+                ", remap=" + remap +
                 '}';
     }
 
@@ -85,6 +103,7 @@ public class ModEntry {
 
         final ModEntry modEntry = (ModEntry) o;
 
+        if (remap != modEntry.remap) return false;
         if (!Objects.equals(jar, modEntry.jar)) return false;
         if (!Objects.equals(mixin, modEntry.mixin)) return false;
         if (!Objects.equals(property, modEntry.property)) return false;
@@ -96,6 +115,6 @@ public class ModEntry {
 
     @Override
     public int hashCode() {
-        return Objects.hash(jar, mixin, property, asm, exclude, entrypoint, remapLoaders);
+        return Objects.hash(jar, mixin, property, asm, exclude, entrypoint, remapLoaders, remap);
     }
 }

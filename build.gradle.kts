@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "dev.curxxed"
-version = providers.gradleProperty("releaseVersion").orElse("1.1.1").get()
+version = providers.gradleProperty("releaseVersion").orElse("1.1.2").get()
 
 // Gradle itself needs JDK 17+, but the jar runs on Java 8. Compile (and test) with a real JDK 8
 // so newer JDK methods can't slip in. --release 8 isn't an option: it hides sun.misc.Unsafe.
