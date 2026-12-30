@@ -17,15 +17,16 @@ The file holds a `mods` array with one object per mod. Add more objects to injec
 
 ## Fields
 
-| Field | Required | Description |
-|---|---|---|
-| `jar` | yes | Path to the mod JAR. Relative paths resolve next to `agent-mods.json`. A JAR that doesn't exist is skipped. |
-| `property` | no | System property the agent sets to `true` at startup. Your mod can check it to know it was loaded by the agent. When named but unset, Forge-style and entrypoint init is skipped. |
-| `mixin` | no | Mixin config file at the root of the JAR (e.g. `mixins.yourmod.json`). It is registered once the client's Mixin environment exists, so it **only works on Lunar**. |
-| `asm` | no | Your own bytecode transformer class (see [ASM transformer](writing-mods.md#asm-transformer)). Works on Lunar, vanilla and Badlion. |
-| `entrypoint` | no | Class with a static `init()` to call at startup (see [Static entrypoint](writing-mods.md#static-entrypoint)). Replaces Forge `@Mod` discovery for this JAR. |
-| `exclude` | no | Comma-separated class-name prefixes, in `/` form, that the agent must not remap or patch, e.g. `com/example/yourmod/asm/,com/example/yourmod/libs/`. Use it for your transformer and shaded libraries. |
-| `remapLoaders` | no | Comma-separated class names of your mod's own class loaders, e.g. `com.example.yourmod.PluginClassLoader`. Classes those loaders define at runtime are remapped too. Only needed if your mod loads extra code itself. |
+| Field | Required | Description                                                                                                                                                                                                                                                                                                                 |
+|---|---|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `jar` | yes | Path to the mod JAR. Relative paths resolve next to `agent-mods.json`. A JAR that doesn't exist is skipped.                                                                                                                                                                                                                 |
+| `property` | no | System property the agent sets to `true` at startup. Your mod can check it to know it was loaded by the agent. When named but unset, Forge-style and entrypoint init is skipped.                                                                                                                                            |
+| `mixin` | no | Mixin config file at the root of the JAR (e.g. `mixins.yourmod.json`). It is registered once the client's Mixin environment exists, so it **only works on Lunar**.                                                                                                                                                          |
+| `asm` | no | Your own bytecode transformer class (see [ASM transformer](writing-mods.md#asm-transformer)). Works on Lunar, vanilla and Badlion.                                                                                                                                                                                          |
+| `entrypoint` | no | Class with a static `init()` to call at startup (see [Static entrypoint](writing-mods.md#static-entrypoint)). Replaces Forge `@Mod` discovery for this JAR.                                                                                                                                                                 |
+| `exclude` | no | Comma-separated class-name prefixes, in `/` form, that the agent must not remap or patch, e.g. `com/example/yourmod/asm/,com/example/yourmod/libs/`. Use it for your transformer and shaded libraries.                                                                                                                      |
+| `remap` | no | Set to `"false"` if your mod remaps its own class, field and method names, so the agent doesn't do it a second time at startup. Only affects this specific mod entry, including its `remapLoaders`. Defaults to `"true"`, since without a remapper of its own, a mod with this off crashes on clients that use other names. |
+| `remapLoaders` | no | Comma-separated class names of your mod's own class loaders, e.g. `com.example.yourmod.PluginClassLoader`. Classes those loaders define at runtime are remapped too. Only needed if your mod loads extra code itself.                                                                                                       |
 
 ## Ways to load a mod
 

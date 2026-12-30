@@ -23,6 +23,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -97,6 +98,23 @@ class RuntimeRemapperTest {
             }
         };
         check(refs, RuntimeRemapper.remapBytes(mod, mappings, Environment.MCP, Collections.singleton(MOD), runtime));
+    }
+
+    /// remap=false leaves that mods classes alone without even asking for the mappings.
+    @Test
+    void remapOffOnlySkipsThatMod() throws Exception {
+        final String other = "test/OtherMod";
+        final List<String[]> refs = new ArrayList<>();
+        field(refs, GUI_SCREEN, "width", "I", "axu.l");
+        final byte[] mod = modClass(refs);
+        final java.util.concurrent.atomic.AtomicInteger mappingRequests = new java.util.concurrent.atomic.AtomicInteger();
+        final RuntimeRemapper remapper = new RuntimeRemapper(Collections.singleton(other),
+                new java.util.HashSet<>(java.util.Arrays.asList(MOD, other)),
+                () -> { mappingRequests.incrementAndGet(); return mappings; }, () -> Environment.OBF, Collections.emptySet());
+
+        assertNull(remapper.transform(null, MOD, null, null, mod));
+        assertEquals(0, mappingRequests.get());
+        check(refs, remapper.transform(null, other, null, null, mod));
     }
 
     /// Where the official launcher keeps its files on this OS.

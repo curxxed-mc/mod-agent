@@ -39,17 +39,19 @@ public class RuntimeRemapper implements ClassFileTransformer {
 
     private final Supplier<MappingRegistry> mappingsSupplier;
     private final Supplier<Environment> environmentSupplier;
+    private final Set<String> remappedClassNames;
     private final Set<String> modClassNames;
     private final Set<String> remapLoaders;
 
     public RuntimeRemapper(Set<String> modClassNames,
                            MappingRegistry mappings,
                            Supplier<Environment> environmentSupplier) {
-        this(modClassNames, () -> mappings, environmentSupplier, java.util.Collections.emptySet());
+        this(modClassNames, modClassNames, () -> mappings, environmentSupplier, java.util.Collections.emptySet());
     }
 
-    public RuntimeRemapper(Set<String> modClassNames, Supplier<MappingRegistry> mappings,
+    public RuntimeRemapper(Set<String> remappedClassNames, Set<String> modClassNames, Supplier<MappingRegistry> mappings,
                            Supplier<Environment> environmentSupplier, Set<String> remapLoaders) {
+        this.remappedClassNames = remappedClassNames;
         this.modClassNames = modClassNames;
         this.mappingsSupplier = mappings;
         this.environmentSupplier = environmentSupplier;
@@ -64,7 +66,7 @@ public class RuntimeRemapper implements ClassFileTransformer {
         // Optional in-memory plugin loaders are declared by mods, not named in agent code.
         String loaderName = loader != null ? loader.getClass().getName() : "";
         boolean extension = remapLoaders.contains(loaderName);
-        if (!modClassNames.contains(className) && !extension) return null;
+        if (!remappedClassNames.contains(className) && !extension) return null;
 
         Environment environment = environmentSupplier.get();
         Set<String> protectedNames = modClassNames;

@@ -46,7 +46,17 @@ public class Config {
         return new ModEntry(path.toPath().normalize().toString(), extractValue(block, "mixin"),
                 extractValue(block, "property"), extractValue(block, "asm"),
                 extractValue(block, "exclude"), extractValue(block, "entrypoint"),
-                extractValue(block, "remapLoaders"));
+                extractValue(block, "remapLoaders"), extractRemap(block));
+    }
+
+    /// Enabled by default.
+    private static boolean extractRemap(Map<?, ?> block) {
+        final Object value = block.get("remap");
+        if (value == null) return true;
+        final String text = value.toString().trim();
+        if (text.equalsIgnoreCase("true")) return true;
+        if (text.equalsIgnoreCase("false")) return false;
+        throw new IllegalArgumentException("remap must be true or false");
     }
 
     private static String extractValue(Map<?, ?> block, String key) {
